@@ -1,0 +1,95 @@
+name: Pull Request Checks
+
+# Workflow specifically for pull request validation
+on:
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  # Validate PR title and description
+  validate-pr:
+    name: 📝 Validate PR
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v4
+        
+      # Check if PR title follows conventional commit format
+      - name: 📝 Validate PR title
+        uses: amannn/action-semantic-pull-request@v5
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          types: |
+            feat
+            fix
+            docs
+            style
+            refactor
+            test
+            chore
+            perf
+            ci
+            
+      # Check PR size (optional - prevents overly large PRs)
+      - name: 📏 Check PR size
+        uses: codeclimate/github-action-check-pull-request-size@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          threshold: 500
+
+  # Run quick tests for PR validation
+  quick-test:
+    name: ⚡ Quick Tests
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v4
+        
+      - name: 🟢 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+          
+      - name: 📦 Install dependencies
+        run: npm ci
+        
+      - name: 🔍 Quick lint check
+        run: npm run lint
+        
+      - name: 🧪 Quick test run
+        run: npm run test:quick
+
+  # Comment on PR with useful information
+  pr-comment:
+    name: 💬 PR Comment
+    runs-on: ubuntu-latest
+    needs: [validate-pr, quick-test]
+    
+    steps:
+      - name: 💬 Comment on PR
+        uses: actions/github-script@v6
+        with:
+          script: |
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: `## 🤖 CI/CD Pipeline Status
+              
+              ✅ All checks have passed! Your PR is ready for review.
+              
+              ### Next Steps:
+              - Wait for code review from maintainers
+              - Address any feedback if requested
+              - Once approved, your changes will be merged and automatically deployed
+              
+              ### Environments:
+              - **Staging**: Changes will be deployed automatically when merged to \`develop\`
+              - **Production**: Changes will be deployed automatically when merged to \`main\`
+              `
+            })

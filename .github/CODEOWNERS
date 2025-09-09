@@ -1,0 +1,15 @@
+# Code owners for automatic review requests
+# Global owners
+* @your-username @team-lead
+
+# Frontend specific
+/src/ @frontend-team
+/public/ @frontend-team
+
+# CI/CD workflows
+/.github/ @devops-team
+
+# Configuration files
+package.json @senior-dev
+tsconfig*.json @senior-dev
+*.config.* @senior-dev

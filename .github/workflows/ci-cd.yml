@@ -1,0 +1,240 @@
+name: CI/CD Pipeline
+
+# Trigger the workflow on push to main/develop and pull requests
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+# Define environment variables that will be used across jobs
+env:
+  NODE_VERSION: '18'
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+# Define the jobs that will run
+jobs:
+  # Job 1: Code Quality and Testing
+  test:
+    name: 🧪 Test & Lint
+    runs-on: ubuntu-latest
+    
+    steps:
+      # Checkout the repository code
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v4
+        
+      # Setup Node.js environment
+      - name: 🟢 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          
+      # Install dependencies
+      - name: 📦 Install dependencies
+        run: npm ci
+        
+      # Run linting to check code quality
+      - name: 🔍 Run ESLint
+        run: npm run lint
+        
+      # Run tests with coverage
+      - name: 🧪 Run tests
+        run: npm run test:ci
+        
+      # Upload test coverage to codecov (optional)
+      - name: 📊 Upload coverage reports
+        uses: codecov/codecov-action@v3
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage/lcov.info
+          fail_ci_if_error: false
+
+  # Job 2: Build the application
+  build:
+    name: 🏗️ Build Application
+    runs-on: ubuntu-latest
+    needs: test # This job depends on the test job passing
+    
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v4
+        
+      - name: 🟢 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          
+      - name: 📦 Install dependencies
+        run: npm ci
+        
+      # Build the application
+      - name: 🏗️ Build application
+        run: npm run build
+        
+      # Upload build artifacts for use in deployment jobs
+      - name: 📤 Upload build artifacts
+        uses: actions/upload-artifact@v3
+        with:
+          name: build-files
+          path: dist/
+          retention-days: 30
+
+  # Job 3: Security scanning
+  security:
+    name: 🔒 Security Scan
+    runs-on: ubuntu-latest
+    needs: test
+    
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v4
+        
+      - name: 🟢 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          
+      - name: 📦 Install dependencies
+        run: npm ci
+        
+      # Check for known security vulnerabilities
+      - name: 🔒 Run security audit
+        run: npm audit --audit-level moderate
+        
+      # Scan for secrets in code (optional)
+      - name: 🔍 Run secret scan
+        uses: trufflesecurity/trufflehog@main
+        with:
+          path: ./
+          base: main
+          head: HEAD
+
+  # Job 4: Deploy to staging (on develop branch)
+  deploy-staging:
+    name: 🚀 Deploy to Staging
+    runs-on: ubuntu-latest
+    needs: [test, build, security]
+    if: github.ref == 'refs/heads/develop'
+    environment: staging
+    
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v4
+        
+      # Download build artifacts
+      - name: 📥 Download build artifacts
+        uses: actions/download-artifact@v3
+        with:
+          name: build-files
+          path: dist/
+          
+      # Deploy to staging environment
+      - name: 🚀 Deploy to Staging
+        run: |
+          echo "Deploying to staging environment..."
+          # Here you would typically deploy to your staging server
+          # Examples: 
+          # - Deploy to Netlify: npx netlify-cli deploy --dir=dist --site=${{ secrets.NETLIFY_SITE_ID }} --auth=${{ secrets.NETLIFY_AUTH_TOKEN }}
+          # - Deploy to Vercel: npx vercel --token=${{ secrets.VERCEL_TOKEN }} --prod
+          # - Deploy to S3: aws s3 sync dist/ s3://${{ secrets.S3_STAGING_BUCKET }}
+          echo "Staging deployment completed!"
+          
+      # Run smoke tests against staging
+      - name: 🧪 Run smoke tests
+        run: |
+          echo "Running smoke tests against staging..."
+          # curl -f https://staging.yourapp.com/health || exit 1
+
+  # Job 5: Deploy to production (on main branch)
+  deploy-production:
+    name: 🌍 Deploy to Production
+    runs-on: ubuntu-latest
+    needs: [test, build, security]
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v4
+        
+      - name: 📥 Download build artifacts
+        uses: actions/download-artifact@v3
+        with:
+          name: build-files
+          path: dist/
+          
+      # Create a release tag
+      - name: 🏷️ Create Release Tag
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          
+          # Get the current version from package.json
+          VERSION=$(node -p "require('./package.json').version")
+          TIMESTAMP=$(date +"%Y%m%d-%H%M%S")
+          TAG="v${VERSION}-${TIMESTAMP}"
+          
+          git tag $TAG
+          git push origin $TAG
+          
+          echo "RELEASE_TAG=$TAG" >> $GITHUB_ENV
+          
+      # Deploy to production
+      - name: 🚀 Deploy to Production
+        run: |
+          echo "Deploying to production environment..."
+          echo "Release tag: ${{ env.RELEASE_TAG }}"
+          # Production deployment commands here
+          echo "Production deployment completed!"
+          
+      # Notify team of successful deployment
+      - name: 📢 Notify deployment success
+        if: success()
+        run: |
+          echo "✅ Successfully deployed ${{ env.RELEASE_TAG }} to production!"
+          # Here you could send notifications to Slack, email, etc.
+          
+      # Handle deployment failures
+      - name: 📢 Notify deployment failure
+        if: failure()
+        run: |
+          echo "❌ Production deployment failed!"
+          # Send failure notifications
+
+  # Job 6: Performance testing (optional)
+  performance-test:
+    name: ⚡ Performance Test
+    runs-on: ubuntu-latest
+    needs: deploy-staging
+    if: github.ref == 'refs/heads/develop'
+    
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v4
+        
+      # Run Lighthouse CI for performance testing
+      - name: ⚡ Run Lighthouse CI
+        uses: treosh/lighthouse-ci-action@v9
+        with:
+          uploadArtifacts: true
+          temporaryPublicStorage: true
+          configPath: './.lighthouserc.json'
+
+  # Job 7: Cleanup (runs after all jobs complete)
+  cleanup:
+    name: 🧹 Cleanup
+    runs-on: ubuntu-latest
+    if: always() # Run even if other jobs fail
+    needs: [deploy-staging, deploy-production, performance-test]
+    
+    steps:
+      - name: 🧹 Clean up artifacts
+        uses: geekyeggo/delete-artifact@v2
+        with:
+          name: build-files
+          failOnError: false
